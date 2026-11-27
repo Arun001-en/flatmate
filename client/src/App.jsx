@@ -11,6 +11,7 @@ import RoommateMatchesPage from './pages/RoommateMatchesPage';
 import FlatListingsPage from './pages/FlatListingsPage';
 import FlatDetailPage from './pages/FlatDetailPage';
 import AddPropertyPage from './pages/AddPropertyPage';
+import MyPropertiesPage from './pages/MyPropertiesPage';
 import MapViewPage from './pages/MapViewPage';
 import ChatPage from './pages/ChatPage';
 import SavedComparePage from './pages/SavedComparePage';
@@ -35,6 +36,7 @@ function App() {
                 <Route path="/flat/:id" element={<FlatDetailPage />} />
                 <Route path="/add-property" element={<AddPropertyPage />} />
                 <Route path="/post" element={<AddPropertyPage />} />
+                <Route path="/my-properties" element={<MyPropertiesPage />} />
                 <Route path="/map" element={<MapViewPage />} />
                 <Route path="/chat" element={<ChatPage />} />
                 <Route path="/messages" element={<ChatPage />} />

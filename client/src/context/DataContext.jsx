@@ -1,7 +1,7 @@
-import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { io } from 'socket.io-client';
-import { MOCK_LISTINGS, MOCK_ADMIN_STATS } from '../data/mockData';
 import { useAuth } from './AuthContext';
+import { apiClient } from '../services/apiClient';
 
 const DataContext = createContext();
 
@@ -19,6 +19,13 @@ const toRoommate = (u) => ({
       : `https://ui-avatars.com/api/?background=FF5A3C&color=fff&bold=true&name=${encodeURIComponent(u.name || 'U')}`,
 });
 
+// Normalise a listing coming from MongoDB
+const toListing = (l) => ({
+  ...l,
+  id: String(l.id || l._id),
+  owner: String(l.owner?._id || l.owner || ''),
+});
+
 const previewOf = (m) => m.text || (m.image ? '📷 Photo' : '');
 
 const sortContacts = (list) =>
@@ -33,36 +40,39 @@ export function DataProvider({ children }) {
   const { token, user } = useAuth();
   const myId = token ? user?.id : null;
 
-  // ---------- Listings / reviews (still demo data) ----------
-  const [listings, setListings] = useState(() => {
-    const saved = localStorage.getItem('flatmate_listings');
-    return saved ? JSON.parse(saved) : MOCK_LISTINGS;
-  });
+  // ---------- Listings (real, from MongoDB) ----------
+  const [listings, setListings] = useState([]);
+  const [listingsLoading, setListingsLoading] = useState(true);
+  const [listingsError, setListingsError] = useState(null);
 
-  const [compareListings, setCompareListings] = useState([]);
-  const [adminStats, setAdminStats] = useState(MOCK_ADMIN_STATS);
-  const [reviews, setReviews] = useState([
-    {
-      id: 'rev-1',
-      targetId: 'prop-101',
-      authorName: 'Rohan Gupta',
-      rating: 5,
-      date: '2026-07-15',
-      comment: 'Lived here for 6 months. High-speed WiFi is super stable for online exams. Owner Vikram uncle is very supportive.'
-    },
-    {
-      id: 'rev-2',
-      targetId: 'user-201',
-      authorName: 'Saurabh Jha',
-      rating: 5,
-      date: '2026-06-20',
-      comment: 'Aarav is super respectful and clean. Never played loud music during exam week. Highly recommend him as a flatmate!'
+  const loadListings = useCallback(async () => {
+    try {
+      const data = await apiClient.getListings();
+      setListings(data.map(toListing));
+      setListingsError(null);
+    } catch (err) {
+      setListingsError(err.message);
+    } finally {
+      setListingsLoading(false);
     }
-  ]);
+  }, []);
 
   useEffect(() => {
-    localStorage.setItem('flatmate_listings', JSON.stringify(listings));
-  }, [listings]);
+    localStorage.removeItem('flatmate_listings'); // old demo cache
+    loadListings();
+    const timer = setInterval(loadListings, 60000);
+    return () => clearInterval(timer);
+  }, [loadListings]);
+
+  const myListings = useMemo(
+    () => (myId ? listings.filter((l) => l.owner === String(myId)) : []),
+    [listings, myId]
+  );
+
+  const [compareListings, setCompareListings] = useState([]);
+
+  // In-memory only for now (there is no reviews API yet)
+  const [reviews, setReviews] = useState([]);
 
   // ---------- Real registered users ----------
   const [roommates, setRoommates] = useState([]);
@@ -88,7 +98,7 @@ export function DataProvider({ children }) {
 
   useEffect(() => {
     loadRoommates();
-    const timer = setInterval(loadRoommates, 30000); // pick up new signups
+    const timer = setInterval(loadRoommates, 30000);
     return () => clearInterval(timer);
   }, [loadRoommates]);
 
@@ -98,6 +108,20 @@ export function DataProvider({ children }) {
       .then((d) => setTotalUsers(d.count || 0))
       .catch(() => {});
   }, [roommates.length]);
+
+  // Admin numbers: only real values; the rest stay at zero until they are tracked
+  const adminStats = useMemo(
+    () => ({
+      totalUsers,
+      activeListings: listings.length,
+      pendingApprovals: listings.filter((l) => !l.verified).length,
+      matchesMade: 0,
+      messagesSent: 0,
+      flaggedReports: 0,
+      monthlyRevenue: '—',
+    }),
+    [totalUsers, listings]
+  );
 
   // ---------- Real chat ----------
   const [contacts, setContacts] = useState([]);
@@ -285,28 +309,40 @@ export function DataProvider({ children }) {
 
   const unreadCount = contacts.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
 
-  // ---------- Listings actions ----------
-  const addListing = (newListing) => {
-    const formatted = {
-      ...newListing,
-      id: `prop-${Date.now()}`,
-      verified: true,
-      rating: 5.0,
-      reviewsCount: 1
-    };
-    setListings((prev) => [formatted, ...prev]);
-    setAdminStats((prev) => ({ ...prev, activeListings: prev.activeListings + 1 }));
-    return formatted;
+  // ---------- Listing actions (all go to the server) ----------
+  // add/update THROW on failure so the form can show the error
+  const addListing = async (data) => {
+    const created = toListing(await apiClient.createListing(data));
+    setListings((prev) => [created, ...prev]);
+    return created;
   };
 
-  const deleteListing = (id) => {
-    setListings((prev) => prev.filter((item) => item.id !== id));
+  const updateListing = async (id, data) => {
+    const updated = toListing(await apiClient.updateListing(id, data));
+    setListings((prev) => prev.map((l) => (l.id === id ? updated : l)));
+    return updated;
   };
 
-  const toggleApproveListing = (id) => {
-    setListings((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, verified: !item.verified } : item))
-    );
+  const deleteListing = async (id) => {
+    try {
+      await apiClient.deleteListing(id);
+      setListings((prev) => prev.filter((l) => l.id !== id));
+      return true;
+    } catch (err) {
+      alert(err.message);
+      return false;
+    }
+  };
+
+  const toggleApproveListing = async (id) => {
+    try {
+      const updated = toListing(await apiClient.toggleApproveListing(id));
+      setListings((prev) => prev.map((l) => (l.id === id ? updated : l)));
+      return true;
+    } catch (err) {
+      alert(err.message);
+      return false;
+    }
   };
 
   const toggleCompare = (listingId) => {
@@ -329,7 +365,7 @@ export function DataProvider({ children }) {
       authorName,
       rating: Number(rating),
       date: new Date().toISOString().split('T')[0],
-      comment
+      comment,
     };
     setReviews((prev) => [newRev, ...prev]);
   };
@@ -338,6 +374,10 @@ export function DataProvider({ children }) {
     <DataContext.Provider
       value={{
         listings,
+        listingsLoading,
+        listingsError,
+        myListings,
+        refreshListings: loadListings,
         roommates,
         totalUsers,
         refreshRoommates: loadRoommates,
@@ -345,6 +385,7 @@ export function DataProvider({ children }) {
         adminStats,
         reviews,
         addListing,
+        updateListing,
         deleteListing,
         toggleApproveListing,
         toggleCompare,

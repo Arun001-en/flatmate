@@ -1,3 +1,4 @@
+
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
@@ -14,40 +15,91 @@ const lifestyleSchema = new mongoose.Schema({
 }, { _id: false });
 
 const userSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  email: { type: String, required: true, unique: true, lowercase: true },
-  password: { type: String, required: true },
-  role: { type: String, enum: ['user', 'owner', 'admin', 'guest'], default: 'user' },
-  userType: { type: String, default: 'Student' },
-  age: { type: Number, default: 21 },
-  gender: { type: String, default: 'Male' },
-  occupation: { type: String, default: 'Student' },
-  organization: { type: String, default: 'Galgotias University' },
-  budget: { type: Number, default: 9500 },
-  preferredArea: { type: String, default: 'Knowledge Park III' },
-  moveInDate: { type: String, default: '2026-08-01' },
-  languages: [{ type: String }],
-  bio: { type: String, default: '' },
-  avatar: { type: String, default: '' },
-  verified: { type: Boolean, default: true },
-  lifestyle: { type: lifestyleSchema, default: () => ({}) },
-  savedListings: [{ type: String }],
-  savedRoommates: [{ type: String }]
+  name: {
+    type: String,
+    required: true,
+    trim: true
+  },
+
+  email: {
+    type: String,
+    required: true,
+    unique: true,
+    lowercase: true,
+    trim: true
+  },
+
+  password: {
+    type: String,
+    required: true
+  },
+
+  phone: {
+    type: String,
+    default: ''
+  },
+
+  role: {
+    type: String,
+    enum: ['user', 'owner', 'admin', 'guest'],
+    default: 'user'
+  },
+
+  userType: { type: String, default: '' },
+  age: { type: Number, default: undefined },
+  gender: { type: String, default: '' },
+  occupation: { type: String, default: '' },
+  organization: { type: String, default: '' },
+  budget: { type: Number, default: 0 },
+  preferredArea: { type: String, default: '' },
+  moveInDate: { type: String, default: '' },
+
+  languages: [{
+    type: String
+  }],
+
+  bio: {
+    type: String,
+    default: ''
+  },
+
+  avatar: {
+    type: String,
+    default: ''
+  },
+
+  verified: {
+    type: Boolean,
+    default: false
+  },
+
+  lifestyle: {
+    type: lifestyleSchema,
+    default: () => ({})
+  },
+
+  savedListings: [{
+    type: String
+  }],
+
+  savedRoommates: [{
+    type: String
+  }]
+
 }, { timestamps: true });
 
-userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
-  try {
-    const salt = await bcrypt.genSalt(10);
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (err) {
-    next(err);
-  }
+// Hash password before saving
+userSchema.pre('save', async function () {
+  if (!this.isModified('password')) return;
+
+  const salt = await bcrypt.genSalt(10);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
+// Compare entered password with hashed password
 userSchema.methods.comparePassword = async function (enteredPassword) {
-  return await bcrypt.compare(enteredPassword, this.password);
+  return bcrypt.compare(enteredPassword, this.password);
 };
 
-export default mongoose.models.User || mongoose.model('User', userSchema);
+export default mongoose.models.User ||
+  mongoose.model('User', userSchema);

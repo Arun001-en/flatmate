@@ -1,48 +1,69 @@
 /**
- * API Client Service connecting React frontend to Node.js Express Backend
+ * API client: React frontend -> Express backend.
+ * Errors are THROWN (no silent fallback to mock data), so pages can show real messages.
  */
 
 const API_BASE_URL = 'http://localhost:5000/api';
 
 async function fetchApi(endpoint, options = {}) {
-  const token = localStorage.getItem('flatmate_jwt_token') || '';
+  const token = localStorage.getItem('flatmate_token') || '';
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers
+    ...options.headers,
   };
 
+  let response;
   try {
-    const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
-      headers
-    });
-    if (!response.ok) {
-      throw new Error(`API error: ${response.statusText}`);
-    }
-    return await response.json();
-  } catch (error) {
-    console.warn(`Backend API fallback for ${endpoint}:`, error.message);
-    return null;
+    response = await fetch(`${API_BASE_URL}${endpoint}`, { ...options, headers });
+  } catch {
+    throw new Error('Cannot reach the server. Is the backend running on port 5000?');
   }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    /* empty body */
+  }
+
+  if (!response.ok) {
+    throw new Error(data?.error || data?.message || `Request failed (${response.status})`);
+  }
+  return data;
 }
 
+const json = (method, body) => ({ method, body: JSON.stringify(body) });
+
 export const apiClient = {
-  // Auth API
-  login: (email, password, role) => fetchApi('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, role }) }),
-  register: (data) => fetchApi('/auth/register', { method: 'POST', body: JSON.stringify(data) }),
+  // Auth
+  login: (email, password) => fetchApi('/auth/login', json('POST', { email, password })),
+  register: (data) => fetchApi('/auth/register', json('POST', data)),
   getProfile: () => fetchApi('/auth/me'),
+  updateProfile: (fields) => fetchApi('/auth/profile', json('PUT', fields)),
+  getUsers: () => fetchApi('/auth/users'),
+  getUserCount: () => fetchApi('/auth/count'),
 
-  // Listings API
+  // Listings
   getListings: (query = '') => fetchApi(`/listings${query}`),
-  createListing: (data) => fetchApi('/listings', { method: 'POST', body: JSON.stringify(data) }),
+  getListing: (id) => fetchApi(`/listings/${id}`),
+  getMyListings: () => fetchApi('/listings/mine'),
+  createListing: (data) => fetchApi('/listings', json('POST', data)),
+  updateListing: (id, data) => fetchApi(`/listings/${id}`, json('PUT', data)),
   deleteListing: (id) => fetchApi(`/listings/${id}`, { method: 'DELETE' }),
+  toggleApproveListing: (id) => fetchApi(`/listings/${id}/approve`, { method: 'PATCH' }),
 
-  // Messages API
+  // Messages
+  getContacts: () => fetchApi('/messages/contacts'),
   getConversation: (receiverId) => fetchApi(`/messages/${receiverId}`),
-  sendMessage: (receiverId, text, image) => fetchApi('/messages', { method: 'POST', body: JSON.stringify({ receiverId, text, image }) }),
+  sendMessage: (receiverId, text, image) =>
+    fetchApi('/messages', json('POST', { receiverId, text, image })),
+  markRead: (senderId) => fetchApi(`/messages/${senderId}/read`, { method: 'PATCH' }),
 
-  // AI API
-  getCompatibility: (userA, userB) => fetchApi('/ai/compatibility', { method: 'POST', body: JSON.stringify({ userA, userB }) }),
-  getBudgetAdvice: (budget, college) => fetchApi(`/ai/budget-advice?budget=${budget}&college=${college}`)
+  // AI
+  getCompatibility: (userA, userB) => fetchApi('/ai/compatibility', json('POST', { userA, userB })),
+  getBudgetAdvice: (budget, college) =>
+    fetchApi(`/ai/budget-advice?budget=${encodeURIComponent(budget)}&college=${encodeURIComponent(college || '')}`),
+  getSafetyChecklist: (gender, area) =>
+    fetchApi(`/ai/safety-checklist?gender=${encodeURIComponent(gender || '')}&area=${encodeURIComponent(area || '')}`),
 };
